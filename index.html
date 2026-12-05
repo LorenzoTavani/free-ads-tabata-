@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#16161a">
+<title>Tabata Timer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;800&family=Barlow:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: palestra, diretto, leggibile da due metri con il fiato corto.
+   IDEA: il cronometro a parete della sala corsi, colori pieni per fase.
+   PICTURE: il conto alla rovescia enorme dentro un anello di avanzamento.
+   COLOUR and TYPE: fondo carbone; preparazione ambra, lavoro rosso, recupero blu. Barlow Condensed per le cifre.
+   LAYOUT: una colonna; impostazioni con stepper grandi, poi il timer a tutto schermo. */
+:root{color-scheme:dark;--bg:#16161a;--card:#222228;--ink:#f4f2ee;--mute:#a19f9a;--prep:#f2a516;--work:#e8382a;--rest:#2f7fe0;--done:#3a3a44}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+button:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.num{font-family:"Barlow Condensed",sans-serif;font-weight:800;font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#setup{max-width:520px;margin:0 auto;padding:20px 16px 32px}
+h1{font:800 40px/1.05 "Barlow Condensed",sans-serif;margin:8px 0 4px}
+.total{color:var(--mute);margin:0 0 18px}
+.total b{color:var(--ink);font-weight:600}
+.presets{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.presets button{background:var(--card);padding:10px 14px;border-radius:999px;min-height:44px;font-weight:600}
+.presets button.on{background:var(--ink);color:var(--bg)}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;background:var(--card);border-radius:14px;padding:10px 10px 10px 16px;margin-bottom:8px;border-left:6px solid var(--c,var(--done))}
+.row .lab{font-weight:600}
+.row .lab small{display:block;color:var(--mute);font-weight:500;font-size:13px}
+.step{display:flex;align-items:center;gap:4px}
+.step button{width:48px;height:48px;border-radius:12px;background:#30303a;font-size:26px;line-height:1}
+.step button:active{background:#44444f}
+.step output{width:72px;text-align:center;font-size:30px}
+.go{display:block;width:100%;margin-top:18px;min-height:64px;border-radius:16px;background:var(--work);font:800 28px "Barlow Condensed",sans-serif;letter-spacing:.02em}
+.opts{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;color:var(--mute)}
+.opts label{display:flex;align-items:center;gap:8px;min-height:44px}
+.opts input{width:22px;height:22px;accent-color:var(--work)}
+</style>
+<main id="setup">
+  <h1>Tabata</h1>
+  <p class="total">Durata totale <b id="tot" class="num">4:10</b></p>
+  <div class="presets" id="presets"></div>
+  <div id="rows"></div>
+  <div class="opts">
+    <label><input type="checkbox" id="optSound" checked> Suoni</label>
+    <label><input type="checkbox" id="optVib" checked> Vibrazione</label>
+  </div>
+  <button class="go" id="start">INIZIA</button>
+</main>
+
+<style>
+#run{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:max(16px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom));background:var(--phase,var(--prep));transition:background .35s}
+.top{width:100%;max-width:520px;display:flex;justify-content:space-between;gap:12px;font-weight:600;font-size:18px}
+.top .num{font-size:30px;line-height:1}
+.top small{display:block;font-size:13px;opacity:.8;font-family:Barlow,sans-serif;font-weight:600}
+.dial{position:relative;width:min(84vw,62vh,460px);aspect-ratio:1}
+.dial svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}
+.dial circle{fill:none;stroke-width:7}
+.dial .trk{stroke:rgba(0,0,0,.18)}
+.dial .bar{stroke:#fff;stroke-linecap:round}
+.mid{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+#phase{font:800 clamp(28px,8vw,44px)/1 "Barlow Condensed",sans-serif;letter-spacing:.04em}
+#count{font-size:clamp(110px,40vw,220px);line-height:.95}
+#next{font-size:15px;opacity:.85}
+.ctrl{display:flex;gap:14px;align-items:center}
+.ctrl button{width:64px;height:64px;border-radius:50%;background:rgba(0,0,0,.22);display:grid;place-items:center}
+.ctrl #pp{width:92px;height:92px;background:#fff;color:#111}
+.ctrl svg{width:28px;height:28px;fill:currentColor}
+#pp svg{width:40px;height:40px}
+#run.paused #count{opacity:.55}
+</style>
+<section id="run" hidden aria-live="polite">
+  <div class="top">
+    <div>Round<br><span class="num" id="rnd">1/8</span></div>
+    <div style="text-align:center">Rimanente<br><span class="num" id="left">4:10</span></div>
+    <div style="text-align:right">Serie<br><span class="num" id="set">1/1</span></div>
+  </div>
+  <div class="dial">
+    <svg viewBox="0 0 100 100"><circle class="trk" cx="50" cy="50" r="45"/><circle class="bar" id="arc" cx="50" cy="50" r="45" pathLength="1000" stroke-dasharray="1000" stroke-dashoffset="0"/></svg>
+    <div class="mid">
+      <div id="phase">PREPARATI</div>
+      <div id="count" class="num">10</div>
+      <div id="next"></div>
+    </div>
+  </div>
+  <div class="ctrl">
+    <button id="stop" aria-label="Termina"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+    <button id="pp" aria-label="Pausa"><svg viewBox="0 0 24 24" id="ppIco"></svg></button>
+    <button id="skip" aria-label="Salta fase"><svg viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM16 5h3v14h-3z"/></svg></button>
+  </div>
+</section>
+
+<script>
+{
+const FIELDS=[
+  {k:'prep',l:'Preparazione',s:'prima di iniziare',min:0,max:120,st:5,c:'--prep',t:1},
+  {k:'work',l:'Lavoro',s:'secondi di sforzo',min:5,max:600,st:5,c:'--work',t:1},
+  {k:'rest',l:'Recupero',s:'tra un round e l’altro',min:0,max:600,st:5,c:'--rest',t:1},
+  {k:'rounds',l:'Round',s:'per serie',min:1,max:50,st:1,c:'--done'},
+  {k:'sets',l:'Serie',s:'quante volte ripetere',min:1,max:20,st:1,c:'--done'},
+  {k:'setRest',l:'Pausa tra serie',s:'dopo ogni serie',min:0,max:600,st:15,c:'--rest',t:1}];
+const PRESETS=[
+  {n:'Classico 20/10',v:{prep:10,work:20,rest:10,rounds:8,sets:1,setRest:60}},
+  {n:'30/15',v:{prep:10,work:30,rest:15,rounds:8,sets:1,setRest:60}},
+  {n:'40/20',v:{prep:10,work:40,rest:20,rounds:6,sets:1,setRest:60}},
+  {n:'4 serie',v:{prep:10,work:20,rest:10,rounds:8,sets:4,setRest:60}}];
+const $=id=>document.getElementById(id);
+const fmt=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const show=(f,v)=>f.t&&v>=60?fmt(v):String(v);
+let cfg={...PRESETS[0].v},opt={sound:true,vib:true};
+try{const s=JSON.parse(localStorage.getItem('tabata')||'null');if(s){Object.assign(cfg,s.cfg);Object.assign(opt,s.opt)}}catch(e){}
+const save=()=>{try{localStorage.setItem('tabata',JSON.stringify({cfg,opt}))}catch(e){}};
+
+$('rows').innerHTML=FIELDS.map(f=>`<div class="row" style="--c:var(${f.c})"><div class="lab">${f.l}<small>${f.s}</small></div><div class="step"><button data-k="${f.k}" data-d="-1" aria-label="Meno ${f.l}">−</button><output class="num" id="o_${f.k}"></output><button data-k="${f.k}" data-d="1" aria-label="Più ${f.l}">+</button></div></div>`).join('');
+$('presets').innerHTML=PRESETS.map((p,i)=>`<button data-p="${i}">${p.n}</button>`).join('');
+$('optSound').checked=opt.sound;$('optVib').checked=opt.vib;
+
+function plan(){ // sequenza di fasi
+  const q=[];if(cfg.prep>0)q.push({p:'prep',d:cfg.prep,r:1,s:1});
+  for(let s=1;s<=cfg.sets;s++){for(let r=1;r<=cfg.rounds;r++){
+    q.push({p:'work',d:cfg.work,r,s});
+    const last=r===cfg.rounds;
+    if(!last&&cfg.rest>0)q.push({p:'rest',d:cfg.rest,r,s});
+    if(last&&s<cfg.sets&&cfg.setRest>0)q.push({p:'setRest',d:cfg.setRest,r,s});}}
+  return q;}
+function renderSetup(){
+  FIELDS.forEach(f=>$('o_'+f.k).textContent=show(f,cfg[f.k]));
+  const sets=cfg.sets>1;document.querySelector('[data-k="setRest"]').closest('.row').hidden=!sets;
+  $('tot').textContent=fmt(plan().reduce((a,b)=>a+b.d,0));
+  document.querySelectorAll('[data-p]').forEach(b=>{const v=PRESETS[b.dataset.p].v;b.classList.toggle('on',FIELDS.every(f=>v[f.k]===cfg[f.k]))});}
+let hold=null;
+function bump(k,d){const f=FIELDS.find(x=>x.k===k);let st=f.st;if(f.t)st=(d>0?cfg[k]>=60:cfg[k]>60)?15:5;cfg[k]=Math.min(f.max,Math.max(f.min,cfg[k]+d*st));save();renderSetup();}
+$('rows').addEventListener('pointerdown',e=>{const b=e.target.closest('button[data-k]');if(!b)return;const k=b.dataset.k,d=+b.dataset.d;bump(k,d);let n=0;hold=setTimeout(function rep(){bump(k,d);hold=setTimeout(rep,++n>6?60:140)},450);});
+['pointerup','pointerleave','pointercancel'].forEach(t=>$('rows').addEventListener(t,()=>clearTimeout(hold)));
+$('presets').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;cfg={...PRESETS[b.dataset.p].v};save();renderSetup();});
+$('optSound').onchange=e=>{opt.sound=e.target.checked;save()};
+$('optVib').onchange=e=>{opt.vib=e.target.checked;save()};
+
+// audio
+let ac=null;
+function beep(freq,dur,vol=.5){if(!opt.sound||!ac)return;const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=freq;const t=ac.currentTime;g.gain.setValueAtTime(vol*.35,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+.02);}
+function vib(p){if(opt.vib&&navigator.vibrate)try{navigator.vibrate(p)}catch(e){}}
+
+// wake lock
+let wl=null;
+async function keepAwake(on){try{if(on&&'wakeLock' in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}else if(!on&&wl){await wl.release();wl=null}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&st.running)keepAwake(true)});
+
+const NAMES={prep:'PREPARATI',work:'LAVORO',rest:'RECUPERO',setRest:'PAUSA SERIE'};
+const COLS={prep:'var(--prep)',work:'var(--work)',rest:'var(--rest)',setRest:'var(--rest)'};
+const PLAY='<path d="M7 4l13 8-13 8z"/>',PAUSE='<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
+let st={q:[],i:0,end:0,left:0,running:false,lastSec:-1,timer:null};
+
+function enter(i){
+  st.i=i;const ph=st.q[i];
+  if(!ph)return finish();
+  st.left=ph.d;st.end=performance.now()+ph.d*1000;st.lastSec=-1;
+  $('run').style.setProperty('--phase',COLS[ph.p]);
+  $('phase').textContent=NAMES[ph.p];
+  $('rnd').textContent=ph.r+'/'+cfg.rounds;$('set').textContent=ph.s+'/'+cfg.sets;
+  const nx=st.q[i+1];$('next').textContent=nx?'Poi: '+NAMES[nx.p].toLowerCase()+' '+fmt(nx.d):'Ultimo sforzo!';
+  if(i>0||ph.p!=='prep'){if(ph.p==='work'){beep(1046,.6,.9);vib([300])}else{beep(660,.5,.7);vib([120,80,120])}}
+  draw();}
+function remainingTotal(){let s=st.left;for(let j=st.i+1;j<st.q.length;j++)s+=st.q[j].d;return s}
+function draw(){
+  const ph=st.q[st.i];if(!ph)return;
+  const sec=Math.ceil(st.left);
+  $('count').textContent=ph.d>=60&&sec>=60?fmt(sec):String(Math.max(0,sec));
+  $('arc').setAttribute('stroke-dashoffset',String(1000*(1-st.left/ph.d)));
+  $('left').textContent=fmt(remainingTotal());}
+function tick(){
+  if(!st.running)return;
+  st.left=(st.end-performance.now())/1000;
+  while(st.left<=0&&st.running){const over=-st.left;enter(st.i+1);if(!st.running||!st.q[st.i])return;st.end-=over*1000;st.left-=over;}
+  const sec=Math.ceil(st.left);
+  if(sec!==st.lastSec){st.lastSec=sec;if(sec<=3&&sec>=1){beep(880,.12);vib(60)}}
+  draw();}
+function start(){
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){ac=null}
+  beep(1,.01,0);
+  st.q=plan();$('setup').hidden=true;$('run').hidden=false;$('run').classList.remove('paused');
+  enter(0);st.running=true;$('ppIco').innerHTML=PAUSE;$('pp').setAttribute('aria-label','Pausa');
+  clearInterval(st.timer);st.timer=setInterval(tick,100);keepAwake(true);
+  if(st.q[0].p!=='prep'){beep(1046,.6,.9);vib(300)}}
+function toggle(){
+  if(!st.q[st.i]){start();return}
+  st.running=!st.running;
+  if(st.running){st.end=performance.now()+st.left*1000;try{ac&&ac.resume()}catch(e){}}
+  $('run').classList.toggle('paused',!st.running);
+  $('ppIco').innerHTML=st.running?PAUSE:PLAY;$('pp').setAttribute('aria-label',st.running?'Pausa':'Riprendi');}
+function finish(){
+  st.running=false;clearInterval(st.timer);st.i=st.q.length;
+  $('run').style.setProperty('--phase','var(--done)');$('phase').textContent='FINITO!';
+  $('count').textContent='✓';$('next').textContent='Ottimo lavoro · '+fmt(plan().reduce((a,b)=>a+b.d,0));$('left').textContent='0:00';
+  $('arc').setAttribute('stroke-dashoffset','0');$('ppIco').innerHTML=PLAY;$('pp').setAttribute('aria-label','Ricomincia');
+  [0,250,500].forEach((t,k)=>setTimeout(()=>beep(k<2?880:1318,k<2?.15:.7,.9),t));vib([200,100,200,100,400]);keepAwake(false);}
+function stop(){st.running=false;clearInterval(st.timer);keepAwake(false);$('run').hidden=true;$('setup').hidden=false;renderSetup();}
+$('start').onclick=start;$('pp').onclick=toggle;$('stop').onclick=stop;
+$('skip').onclick=()=>{if(!st.q[st.i])return;const was=st.running;enter(st.i+1);if(!was&&st.q[st.i]){st.running=true;toggle()}};
+document.addEventListener('keydown',e=>{if($('run').hidden)return;if(e.code==='Space'){e.preventDefault();toggle()}if(e.key==='Escape')stop()});
+renderSetup();
+if('serviceWorker' in navigator&&location.protocol==='https:'){try{navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}}
+}
+</script>
+</body>
+</html>
