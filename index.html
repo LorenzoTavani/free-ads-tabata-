@@ -45,6 +45,7 @@ h1{font:800 40px/1.05 "Barlow Condensed",sans-serif;margin:8px 0 4px}
 .go{display:block;width:100%;margin-top:18px;min-height:64px;border-radius:16px;background:var(--work);font:800 28px "Barlow Condensed",sans-serif;letter-spacing:.02em}
 .opts{display:flex;gap:16px;flex-wrap:wrap;margin-top:14px;color:var(--mute)}
 .opts label{display:flex;align-items:center;gap:8px;min-height:44px}
+.opts small{font-size:13px;opacity:.8}
 .opts input{width:22px;height:22px;accent-color:var(--work)}
 </style>
 <main id="setup">
@@ -55,6 +56,7 @@ h1{font:800 40px/1.05 "Barlow Condensed",sans-serif;margin:8px 0 4px}
   <div class="opts">
     <label><input type="checkbox" id="optSound" checked> Suoni</label>
     <label><input type="checkbox" id="optVib" checked> Vibrazione</label>
+    <label><input type="checkbox" id="optBg"> Suoni sicuri in background <small>(mette in pausa la musica)</small></label>
   </div>
   <button class="go" id="start">INIZIA</button>
 </main>
@@ -123,13 +125,13 @@ const PRESETS=[
 const $=id=>document.getElementById(id);
 const fmt=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
 const show=(f,v)=>f.t&&v>=60?fmt(v):String(v);
-let cfg={...PRESETS[0].v},opt={sound:true,vib:true};
+let cfg={...PRESETS[0].v},opt={sound:true,vib:true,bg:false};
 try{const s=JSON.parse(localStorage.getItem('tabata')||'null');if(s){Object.assign(cfg,s.cfg);Object.assign(opt,s.opt)}}catch(e){}
 const save=()=>{try{localStorage.setItem('tabata',JSON.stringify({cfg,opt}))}catch(e){}};
 
 $('rows').innerHTML=FIELDS.map(f=>`<div class="row" style="--c:var(${f.c})"><div class="lab">${f.l}<small>${f.s}</small></div><div class="step"><button data-k="${f.k}" data-d="-1" aria-label="Meno ${f.l}">−</button><output class="num" id="o_${f.k}"></output><button data-k="${f.k}" data-d="1" aria-label="Più ${f.l}">+</button></div></div>`).join('');
 $('presets').innerHTML=PRESETS.map((p,i)=>`<button data-p="${i}">${p.n}</button>`).join('');
-$('optSound').checked=opt.sound;$('optVib').checked=opt.vib;
+$('optSound').checked=opt.sound;$('optVib').checked=opt.vib;$('optBg').checked=!!opt.bg;
 
 function plan(){ // sequenza di fasi
   const q=[];if(cfg.prep>0)q.push({p:'prep',d:cfg.prep,r:1,s:1});
@@ -151,12 +153,22 @@ $('rows').addEventListener('pointerdown',e=>{const b=e.target.closest('button[da
 $('presets').addEventListener('click',e=>{const b=e.target.closest('[data-p]');if(!b)return;cfg={...PRESETS[b.dataset.p].v};save();renderSetup();});
 $('optSound').onchange=e=>{opt.sound=e.target.checked;save()};
 $('optVib').onchange=e=>{opt.vib=e.target.checked;save()};
+$('optBg').onchange=e=>{opt.bg=e.target.checked;save()};
 
 // ---- audio ----
-// L'intero allenamento viene generato come UNA traccia WAV con i bip già nei punti giusti.
-// Riprodotta da un elemento <audio>, Android la tratta come musica e continua a suonarla
-// anche con l'app in background o lo schermo spento; il timer si sincronizza su audio.currentTime.
+// Due modalità:
+// - normale (predefinita): i bip sono "effetti sonori" WebAudio, programmati tutti in anticipo sull'orologio
+//   dell'AudioContext. Android li mescola con la musica (Spotify continua) e, essendo già programmati,
+//   non dipendono dal JavaScript che Android rallenta in background.
+// - "suoni sicuri in background": l'allenamento è una traccia WAV riprodotta come media. Suona sempre in
+//   background, ma Android le dà il controllo dell'audio e mette in pausa la musica.
 const SR=8000;
+function events(q){const ev=[];let t=0;
+  q.forEach((ph,i)=>{
+    if(i>0||ph.p!=='prep')ev.push(ph.p==='work'?[t,1046,.6,1]:[t,660,.5,.8]);
+    for(let s=3;s>=1;s--)if(ph.d>s)ev.push([t+ph.d-s,880,.12,.7]);
+    t+=ph.d;});
+  ev.push([t,880,.15,1],[t+.25,880,.15,1],[t+.5,1318,.7,1]);return ev}
 function buildTrack(q){
   const total=q.reduce((a,b)=>a+b.d,0);if(total>7200)return null;
   const N=Math.ceil((total+1.6)*SR),buf=new ArrayBuffer(44+N),dv=new DataView(buf),pcm=new Uint8Array(buf,44);
@@ -166,16 +178,19 @@ function buildTrack(q){
   dv.setUint32(24,SR,true);dv.setUint32(28,SR,true);dv.setUint16(32,1,true);dv.setUint16(34,8,true);ws(36,'data');dv.setUint32(40,N,true);
   const tone=(t,f,dur,vol)=>{const s0=Math.round(t*SR),n=Math.round(dur*SR),per=SR/f;
     for(let k=0;k<n&&s0+k<N;k++){const env=Math.exp(-4.5*k/n)*Math.min(1,k/40),v=((k%per)<per/2?1:-1)*vol*env*100;pcm[s0+k]=Math.round(128+v)}};
-  let t=0;
-  q.forEach((ph,i)=>{
-    if(i>0||ph.p!=='prep'){if(ph.p==='work')tone(t,1046,.6,1);else tone(t,660,.5,.8)}
-    for(let s=3;s>=1;s--)if(ph.d>s)tone(t+ph.d-s,880,.12,.7);
-    t+=ph.d;});
-  tone(total,880,.15,1);tone(total+.25,880,.15,1);tone(total+.5,1318,.7,1);
+  events(q).forEach(e=>tone(...e));
   return URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));}
-// riserva: bip con WebAudio se la traccia non si può usare (suonano solo con l'app aperta)
-let ac=null;
-function beep(freq,dur,vol=.5){if(!opt.sound||!ac||st.audio)return;try{const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=freq;const t=ac.currentTime;g.gain.setValueAtTime(vol*.35,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+.02)}catch(e){}}
+let ac=null;const nodes=new Set();
+function acTone(when,freq,dur,vol){try{const o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=freq;const t=Math.max(when,ac.currentTime);
+  g.gain.setValueAtTime(vol*.35,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+.02);
+  nodes.add(o);o.onended=()=>{nodes.delete(o);try{o.disconnect();g.disconnect()}catch(e){}}}catch(e){}}
+function unschedule(){nodes.forEach(o=>{try{o.onended=null;o.stop();o.disconnect()}catch(e){}});nodes.clear()}
+// programma i bip con tempo (di allenamento) in [from,to) sull'orologio dell'AudioContext
+function schedule(from,to){if(!opt.sound||!st.acMode)return;st.schedTo=to;
+  for(const e of st.ev)if(e[0]>=from&&e[0]<to)acTone(st.acBase+e[0],e[1],e[2],e[3]*.9+.1)}
+function reschedule(T){unschedule();schedule(T-.02,T+900)}
+// bip immediato, solo quando non c'è nessuna programmazione (orologio di riserva)
+function beep(freq,dur,vol=.5){if(!opt.sound||!ac||st.audio||st.acMode)return;acTone(ac.currentTime,freq,dur,vol)}
 const visible=()=>document.visibilityState==='visible';
 function vib(p){if(opt.vib&&visible()&&navigator.vibrate)try{navigator.vibrate(p)}catch(e){}}
 
@@ -186,11 +201,13 @@ const NAMES={prep:'PREPARATI',work:'LAVORO',rest:'RECUPERO',setRest:'PAUSA SERIE
 const COLS={prep:'var(--prep)',work:'var(--work)',rest:'var(--rest)',setRest:'var(--rest)'};
 const PLAY='<path d="M7 4l13 8-13 8z"/>',PAUSE='<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>';
 const ms=navigator.mediaSession;
-let st={q:[],starts:[],total:0,i:-2,T:0,base:0,running:false,done:false,timer:null,audio:null,url:null};
+let st={q:[],ev:[],starts:[],total:0,i:-2,T:0,base:0,acBase:0,acMode:false,schedTo:0,running:false,done:false,timer:null,audio:null,url:null};
+const acOk=()=>!!ac&&ac.state==='running';
+function setBases(T){st.base=performance.now()-T*1000;if(ac)st.acBase=ac.currentTime-T}
 
 function clock(){
   if(st.audio&&!st.audio.paused)return st.audio.currentTime;
-  if(st.running&&!st.audio)return (performance.now()-st.base)/1000;
+  if(st.running&&!st.audio)return st.acMode?ac.currentTime-st.acBase:(performance.now()-st.base)/1000;
   return st.T;}
 const idx=T=>{let i=0;while(i+1<st.q.length&&st.starts[i+1]<=T)i++;return i};
 
@@ -205,7 +222,10 @@ function cue(i){ // passaggio naturale alla fase i (non dovuto a un salto)
   if(ph.p==='work'){beep(1046,.6,.9);vib(300)}else{beep(660,.5,.7);vib([120,80,120])}}
 function tick(){
   if(st.done||!st.q.length)return;
+  if(!st.audio&&st.running&&st.acMode!==acOk()){ // l'AudioContext è partito o è stato sospeso: cambio orologio
+    const T0=clock();st.acMode=acOk();setBases(T0);if(st.acMode)reschedule(T0);else unschedule()}
   const T=clock();if(st.running)st.T=T;
+  if(st.running&&st.acMode&&st.schedTo<st.total+1&&st.schedTo-T<300)schedule(st.schedTo,st.schedTo+900);
   if(T>=st.total){finish();return}
   const i=idx(T);
   if(i!==st.i){const natural=i===st.i+1;showPhase(i);if(st.running&&natural)cue(i);st.lastSec=null}
@@ -226,18 +246,17 @@ function setRunning(on){
     if(st.audio){
       if(Math.abs(st.audio.currentTime-st.T)>.05)st.audio.currentTime=st.T;
       const p=st.audio.play();
-      if(p)p.catch(e=>{if(e&&e.name!=='AbortError'){dropAudio();st.base=performance.now()-st.T*1000}});
-    }else st.base=performance.now()-st.T*1000;
-    try{ac&&ac.resume()}catch(e){}
+      if(p)p.catch(e=>{if(e&&e.name!=='AbortError'){dropAudio();st.acMode=acOk();setBases(st.T);if(st.running)reschedule(st.T)}});
+    }else{try{ac&&ac.resume()}catch(e){}st.acMode=acOk();setBases(st.T);reschedule(st.T)}
     keepAwake(true);
-  }else if(st.audio&&!st.audio.paused)st.audio.pause();
+  }else{if(st.audio&&!st.audio.paused)st.audio.pause();unschedule()}
   ui();}
 function dropAudio(){if(st.audio){st.audio.onpause=st.audio.onplay=null;try{st.audio.pause()}catch(e){}}if(st.url)URL.revokeObjectURL(st.url);st.audio=null;st.url=null}
 function seek(T){
   if(!st.q.length)return;
   T=Math.max(0,Math.min(T,st.total));st.T=T;st.done=false;
   if(st.audio){if(!st.running&&!st.audio.paused)st.audio.pause();st.audio.currentTime=T}
-  else st.base=performance.now()-T*1000;
+  else{setBases(T);if(st.running)reschedule(T);else unschedule()}
   st.i=-2;ui();tick();}
 function back(){
   if(!st.q.length)return;
@@ -250,8 +269,9 @@ function skip(){
 function start(){
   try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){ac=null}
   dropAudio();
-  st.q=plan();st.starts=[];let t=0;st.q.forEach(p=>{st.starts.push(t);t+=p.d});st.total=t;
-  if(opt.sound){try{const url=buildTrack(st.q);if(url){
+  unschedule();st.acMode=false;
+  st.q=plan();st.ev=events(st.q);st.starts=[];let t=0;st.q.forEach(p=>{st.starts.push(t);t+=p.d});st.total=t;
+  if(opt.sound&&opt.bg){try{const url=buildTrack(st.q);if(url){
     const a=new Audio(url);a.preload='auto';st.url=url;st.audio=a;
     a.onpause=()=>{if(st.audio!==a)return;if(a.currentTime>=st.total){tick();return}if(st.running&&!st.done){st.T=a.currentTime;st.running=false;ui()}};
     a.onplay=()=>{if(st.audio===a&&!st.running&&!st.done){st.running=true;ui()}};
@@ -269,7 +289,7 @@ function finish(){
   keepAwake(false);ui();
   if(ms)try{ms.metadata=new MediaMetadata({title:'FINITO!',album:'Tabata'})}catch(e){}}
 function stop(){
-  st.running=false;st.done=false;clearInterval(st.timer);dropAudio();st.q=[];keepAwake(false);
+  st.running=false;st.done=false;clearInterval(st.timer);dropAudio();unschedule();st.q=[];keepAwake(false);
   if(ms)try{ms.playbackState='none';ms.metadata=null}catch(e){}
   $('run').hidden=true;$('setup').hidden=false;renderSetup();}
 
