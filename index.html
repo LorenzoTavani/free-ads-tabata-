@@ -173,7 +173,8 @@ $('optBg').onchange=e=>{opt.bg=e.target.checked;save()};
 const SR=8000;
 // ---- suoni ----
 // Ogni evento sonoro ha un tipo (count = 3-2-1, work = inizio lavoro, rest = inizio recupero, end = fine).
-// Il timbro scelto per quel tipo lo trasforma in una lista di "note": [ritardo, frequenza, durata, forma d'onda, volume].
+// Il timbro scelto per quel tipo lo trasforma in una lista di "note": [ritardo, frequenza, durata, forma d'onda, volume, frequenza finale?].
+// Se c'è la frequenza finale, la nota scivola (glissando) dalla prima alla seconda.
 const KINDS={count:{l:'Conto alla rovescia',s:'gli ultimi 3 secondi',F:880,len:.12,v:.7},
   work:{l:'Inizio lavoro',F:1046,len:.6,v:1},rest:{l:'Inizio recupero',s:'anche pausa tra serie',F:660,len:.5,v:.8},
   end:{l:'Fine allenamento',F:880,len:.15,v:1}};
@@ -183,6 +184,11 @@ const TIMBRES={
   campana:{n:'Campanella',g:(F,L,v)=>{const d=Math.max(L,.3)*2.2;return[[0,F*1.5,d,'sine',v],[0,F*1.5*2.76,d*.6,'sine',v*.45],[0,F*1.5*5.4,d*.3,'sine',v*.25]]}},
   fischio:{n:'Fischietto',g:(F,L,v)=>{const out=[],seg=.045,n=Math.max(3,Math.round(Math.max(L,.15)/seg));for(let i=0;i<n;i++)out.push([i*seg,i%2?2650:2350,seg+.01,'sine',v*(i===n-1?1:.9)]);return out}},
   grave:{n:'Gong grave',g:(F,L,v)=>{const d=Math.max(L,.3)*2;return[[0,F/2,d,'triangle',v],[0,F,d*.7,'sine',v*.5],[0,F*1.5,d*.4,'sine',v*.25]]}},
+  laser:{n:'Laser',g:(F,L,v)=>[[0,2200,Math.max(L,.15)*1.3,'square',v*.8,F*.3]]},
+  moneta:{n:'Moneta (videogioco)',g:(F,L,v)=>[[0,F*1.12,.08,'square',v],[.08,F*1.5,Math.max(L,.25),'square',v]]},
+  arpeggio:{n:'Arpeggio',g:(F,L,v)=>[1,1.26,1.5,2].map((m,i)=>[i*.06,F*m,i<3?.07:Math.max(L,.2),'square',v*.85])},
+  goccia:{n:'Goccia',g:(F,L,v)=>L<.3?[[0,F*1.1,.09,'sine',v,F*2.8]]:[[0,F*1.1,.09,'sine',v,F*2.8],[.14,F*1.3,.11,'sine',v,F*3.2]]},
+  tamburo:{n:'Tamburo',g:(F,L,v)=>{const d=Math.max(L,.2)*1.2,hit=t=>[[t,170,d,'triangle',v*1.2,45],[t,330,d*.25,'square',v*.25,80]];return L<.3?hit(0):[...hit(0),...hit(.16)]}},
   nessuno:{n:'Nessuno',g:()=>[]}};
 function notes(kind,timbre){
   const k=KINDS[kind],T=TIMBRES[timbre||opt.snd[kind]]||TIMBRES.bip;
@@ -201,10 +207,10 @@ const GAIN={square:.35,sine:.75,triangle:.75},TG={square:100,sine:95,triangle:10
 function buildTrack(q){
   const total=q.reduce((a,b)=>a+b.d,0);if(total>3600)return null;
   const N=Math.ceil((total+3)*SR),mix=new Int16Array(N);
-  for(const [t,kind] of events(q))for(const [o,f,d,w,v] of notes(kind)){
-    if(f>SR*.45)continue; // sopra la metà della frequenza di campionamento non si può riprodurre
-    const s0=Math.round((t+o)*SR),n=Math.round(d*SR),wf=WAVE[w],a=v*TG[w];
-    for(let k=0;k<n&&s0+k<N;k++){const env=Math.exp(-4.5*k/n)*Math.min(1,k/40);mix[s0+k]+=Math.round(wf((k*f/SR)%1)*a*env)}}
+  for(const [t,kind] of events(q))for(const [o,f,d,w,v,f2] of notes(kind)){
+    if(Math.max(f,f2||0)>SR*.45)continue; // sopra la metà della frequenza di campionamento non si può riprodurre
+    const s0=Math.round((t+o)*SR),n=Math.round(d*SR),wf=WAVE[w],a=v*TG[w],r=f2?f2/f:1;let ph=0;
+    for(let k=0;k<n&&s0+k<N;k++){const env=Math.exp(-4.5*k/n)*Math.min(1,k/40);mix[s0+k]+=Math.round(wf(ph)*a*env);ph=(ph+f*Math.pow(r,k/n)/SR)%1}}
   const buf=new ArrayBuffer(44+N),dv=new DataView(buf),pcm=new Uint8Array(buf,44);
   for(let i=0;i<N;i++)pcm[i]=Math.max(0,Math.min(255,128+mix[i]));
   const ws=(o,s)=>{for(let i=0;i<s.length;i++)dv.setUint8(o+i,s.charCodeAt(i))};
@@ -212,10 +218,11 @@ function buildTrack(q){
   dv.setUint32(24,SR,true);dv.setUint32(28,SR,true);dv.setUint16(32,1,true);dv.setUint16(34,8,true);ws(36,'data');dv.setUint32(40,N,true);
   return URL.createObjectURL(new Blob([buf],{type:'audio/wav'}));}
 let ac=null;const nodes=new Set();
-function acTone(when,freq,dur,w,vol){try{const o=ac.createOscillator(),g=ac.createGain();o.type=w;o.frequency.value=freq;const t=Math.max(when,ac.currentTime);
+function acTone(when,freq,dur,w,vol,f2){try{const o=ac.createOscillator(),g=ac.createGain();o.type=w;const t=Math.max(when,ac.currentTime);
+  o.frequency.setValueAtTime(freq,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+dur);
   g.gain.setValueAtTime(Math.max(.002,vol*GAIN[w]),t);g.gain.exponentialRampToValueAtTime(.001,t+dur);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+dur+.02);
   nodes.add(o);o.onended=()=>{nodes.delete(o);try{o.disconnect();g.disconnect()}catch(e){}}}catch(e){}}
-function playAt(when,kind,timbre){for(const [o,f,d,w,v] of notes(kind,timbre))acTone(when+o,f,d,w,v)}
+function playAt(when,kind,timbre){for(const [o,f,d,w,v,f2] of notes(kind,timbre))acTone(when+o,f,d,w,v,f2)}
 function unschedule(){nodes.forEach(o=>{try{o.onended=null;o.stop();o.disconnect()}catch(e){}});nodes.clear()}
 // programma i suoni con tempo (di allenamento) in [from,to) sull'orologio dell'AudioContext
 function schedule(from,to){if(!opt.sound||!st.acMode)return;st.schedTo=to;
